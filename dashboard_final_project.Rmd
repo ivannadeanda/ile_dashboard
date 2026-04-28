@@ -1,0 +1,298 @@
+---
+title: "Urban Greenspace and Heat Index in Atlanta, GA"
+author: "Ivanna de Anda"
+output: 
+  flexdashboard::flex_dashboard
+runtime: shiny
+---
+
+
+```{r setup, include=FALSE}
+library(flexdashboard)
+library(leaflet)
+library(dplyr)
+library(viridis)
+library(leaflet.providers)
+# insert other needed packages
+
+# Insert needed datasets
+participant_summaries <- read.csv(here::here("data_science_deliverables/data/participant_summaries.csv"))
+ga_counties <- readRDS(here::here("data_science_deliverables/data/ga_countylines.rds"))
+
+all_data <- readRDS(here::here("final_data/HOURLY_final_data_042426.rds"))
+
+
+```
+
+
+About this project
+=======================================================================
+
+Column {data-width=300}
+------------------------------------------------------------------
+
+### About
+This dashboard presents an overview of heat and humidity patterns alongside high-resolution environmental characterizations developed for a Master’s thesis. It integrates climate exposure data with spatial analysis to better understand how local environments shape lived experiences of heat.
+
+The climate data originate from the “Mapping Actionable Risk Factors to Address Heat-Related Disparities” study conducted by the [Climate and Health Actionable Research and Translation (CHART)](https://climate.sph.emory.edu/chart/) Center at Emory University. This study examined how residents across the Atlanta metropolitan area experience heat and humidity differently at their homes. Data were collected through surveys and indoor/outdoor environmental monitoring over 48-hour periods between May and August 2025.
+
+Building on this work, the thesis applies fine-scale, high-resolution imagery to characterize “greenness” (vegetation) and “built-ness” (urban form) at participant residences. By linking these environmental features with observed heat and humidity patterns, this project aims to better understand the drivers of microclimates across Atlanta and highlight factors that contribute to disparities in heat exposure.
+
+### Homes
+```{r}
+homes <- nrow(participant_summaries)
+valueBox(homes, icon = "fa-solid fa-house")
+```
+
+### Max Hourly Temperature (°C)
+```{r}
+temp <- max(all_data$max_hourly_temp_c)
+temp <- sprintf("%.2f", temp)
+valueBox(temp, icon = "fa-solid fa-temperature-arrow-up")
+```
+
+### Max Hourly Heat Index (°C)
+```{r}
+heat_index <- max(all_data$max_hourly_hi_c)
+heat_index <- sprintf("%.2f", heat_index)
+valueBox(heat_index, icon = "fa-solid fa-droplet")
+```
+
+Column {data-width=700}
+----------------------------------------------------------------
+### Study Area
+
+```{r}
+leaflet(ga_counties,
+        options = leafletOptions(
+          minZoom = 10,
+          maxZoom = 14)) |>
+  addProviderTiles("Esri.WorldImagery") |>
+  addPolygons(
+    # --- BASE STYLE (Normal state) ---
+    color = "white",       
+    weight = 2,            
+    fillColor = "transparent",    
+    
+    # --- HOVER STYLE (Highlight state) ---
+    highlightOptions = highlightOptions(
+      fillColor = "white", 
+      fillOpacity = 0.5, 
+      bringToFront = FALSE,
+      weight = 2          
+    ),
+    
+    label = ~NAME,
+    labelOptions = labelOptions(
+    textsize = "12px")
+  )
+```
+
+
+Characterizing Greenspace
+=======================================================================
+
+
+Column {data-width=200 .sidebar}
+-----------------------------------------------------------------------
+
+```{r}
+             
+# Checkbox to select which level of data to display (home or neighborhood)
+
+checkboxGroupInput("greenness_checkbox",
+                   label = "Select which spatial level(s) to display on the Green Space map.",
+                   choices = c("Home" = "home",
+                               "Neighborhood (1km)" = "nbhd"),
+                   selected = c("home", "nbhd"))
+
+
+checkboxGroupInput("built_environment_checkbox",
+                   label = "Select which spatial level(s) to display on the Built Environment map.",
+                   choices = c("Home" = "home",
+                              "Neighborhood (1km)" = "nbhd"),
+                   selected = c("home", "nbhd"))
+
+actionButton("info_btn", "About this map")
+
+```
+
+```{r}
+observeEvent(input$info_btn, {
+  showModal(modalDialog(
+    title = "About This Dashboard",
+    
+    HTML("
+      <p>This dashboard displays greenness and built environment metrics at 
+      both the home and neighborhood (1 km) scale.</p>
+      
+      <ul>
+        <li><b>Home:</b> Immediate surroundings of participant residence</li>
+        <li><b>Neighborhood:</b> 1 km buffer around residence</li>
+      </ul>
+      
+      <p>Values range from 0–1, where higher values indicate greater presence.</p>
+    "),
+    
+    easyClose = TRUE,
+    footer = modalButton("Close")
+  ))
+})
+
+```
+
+
+Column {data-width=350}
+-----------------------------------------------------------------------
+
+### Greenspace at Different Scales (Home vs Neighborhood)
+
+```{r}
+leafletOutput("green_map", height = 500)
+
+```
+
+```{r}
+output$green_map <- renderLeaflet({
+  
+  req(input$greenness_checkbox)
+  
+  pal <- colorNumeric(viridis(100, option = "D", direction = -1), c(0,1))
+  
+  m <- leaflet(participant_summaries) %>%
+    addProviderTiles(providers$CartoDB.Positron) %>%
+    setView(-84.39, 33.75, 11)
+  
+  # NEIGHBORHOOD
+  if ("nbhd" %in% input$greenness_checkbox) {
+    m <- m %>%
+      addCircles(
+        lng = ~longitude,
+        lat = ~latitude,
+        radius = 1000,
+        color = ~pal(green_nbhd),
+        fillOpacity = 0.8,
+        label = ~lapply(
+  paste0(
+    "<b>Value:</b> ", round(green_nbhd, 2),
+    "<br>",
+    "<b>Agreement with statement,",
+     "<br>",
+    "'There is a lot of greenery in my neighborhood':</b>",
+    (lot_greenery_factor)
+  ),
+  HTML),
+  labelOptions = labelOptions(
+    textsize = "12px")
+      )
+  }
+  
+  # HOME
+  if ("home" %in% input$greenness_checkbox) {
+    m <- m %>%
+      addCircles(
+        lng = ~longitude,
+        lat = ~latitude,
+        radius = 300,
+        color = ~pal(green_home),
+        fillOpacity = 1.0,
+        label = ~lapply(
+  paste0(
+    "<b>Value:</b> ", round(green_home, 2),
+    "<br>",
+    "<b>Agreement with statement,",
+     "<br>",
+    "'I can see greenery from my home':</b>",
+    (see_greenery_factor)
+  ),
+  HTML),
+  labelOptions = labelOptions(
+    textsize = "12px")
+      )
+  }
+  
+  m %>%
+    addLegend(
+      pal = pal,
+      values = c(0,1),
+      title = "Greenness Concentration"
+    )
+})
+```
+
+
+> Green space includes vegetation (trees, bushes, plants) as well as terrain (grass). The map above shows how greenness at the home level does not necessarily correspond with how green an individual's environment is. 
+
+Column {data-width=350}
+-----------------------------------------------------------------------
+
+### Built Environment at Different Scales (Home vs Neighborhood)
+
+```{r}
+leafletOutput("built_map", height = 500)
+
+```
+
+```{r}
+output$built_map <- renderLeaflet({
+  leaflet(participant_summaries) %>%
+    addProviderTiles(providers$CartoDB.Positron) %>%
+    setView(-84.39, 33.75, 11)
+})
+```
+
+```{r}
+
+observe({
+  
+  req(input$built_environment_checkbox)
+  
+  pal <- colorNumeric(viridis(100, option = "B", direction = -1), c(0,1))
+  
+  proxy <- leafletProxy("built_map", data = participant_summaries) %>%
+    clearMarkers() %>%
+    clearShapes() %>%
+    clearControls()
+  
+   
+  # NEIGHBORHOOD
+  if ("nbhd" %in% input$built_environment_checkbox) {
+    proxy <- proxy %>%
+      addCircles(
+        lng = ~longitude,
+        lat = ~latitude,
+        radius = 1000, #1000 meters (1km) fixed radius
+        color = ~pal(built_nbhd),
+        fillOpacity = 0.6,
+        label = ~paste0("Value: ", round(built_nbhd, 2)),
+        labelOptions = labelOptions(
+    textsize = "12px")
+      )
+  }
+  
+  # HOME
+  if ("home" %in% input$built_environment_checkbox) {
+    proxy <- proxy %>%
+      addCircles(
+        lng = ~longitude,
+        lat = ~latitude,
+        radius = 300, #300 meters fixed radius
+        color = ~pal(built_home),
+        fillOpacity = 0.8,
+        label = ~paste0("Value: ", round(built_home, 2)),
+        labelOptions = labelOptions(
+    textsize = "12px")
+      )
+  }
+ 
+  
+  proxy %>%
+    addLegend(
+      pal = pal,
+      values = c(0,1),
+      title = "Built Environment Concentration"
+    )
+})
+```
+
+> Built environment includes roads, sidewalks, and buildings (e.g., apartments, houses, commercial, industrial). The map above shows how concentration of impervious surfaces differ at the home and neighborhood levels, which may have an impact on microclimates. 
